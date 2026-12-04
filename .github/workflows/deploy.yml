@@ -23,7 +23,7 @@ jobs:
 
       - name: Build
         env:
-          VITE_ORDER_API_URL: https://barretos-custom-studio-production.up.railway.app/api/orders
+          VITE_ORDER_API_URL: https://barretos-orders-api-356204897021.southamerica-east1.run.app/api/orders
         run: npm run build
 
       - name: Deploy via SCP (upload only, no deletes)

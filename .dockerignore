@@ -1,0 +1,12 @@
+node_modules
+dist
+backend
+.env
+.env.*
+.git
+.github
+public
+src
+scripts
+*.zip
+htaccess-*
