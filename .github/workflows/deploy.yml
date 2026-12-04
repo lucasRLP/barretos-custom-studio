@@ -48,6 +48,8 @@ jobs:
           script: |
             set -e
             ROOT=/home/u694896384/domains/barretosconfeccao.com.br/public_html
+            # .htaccess de produção serve app.html (DirectoryIndex + rewrite SPA)
+            cp -f $ROOT/index.html $ROOT/app.html
             cp -f $ROOT/index.html $ROOT/app/index.html
             cp -rf $ROOT/assets/. $ROOT/app/assets/
             cp -f $ROOT/favicon.png $ROOT/app/favicon.png 2>/dev/null || true
