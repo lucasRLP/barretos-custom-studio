@@ -69,6 +69,32 @@ type CanvasNode = {
 type StageRefShape = {
   findOne: (selector: string) => unknown;
   toDataURL?: (config?: { pixelRatio?: number }) => string;
+  toCanvas?: (config?: { pixelRatio?: number }) => HTMLCanvasElement;
+};
+
+/**
+ * Preview em JPEG com fundo branco (~5-8x menor que PNG). O PDF do backend só
+ * aceita PNG/JPG; a arte original do cliente continua indo sem compressão.
+ */
+const stageToJpegDataUrl = (stage: StageRefShape, pixelRatio: number): string | undefined => {
+  if (stage.toCanvas) {
+    try {
+      const source = stage.toCanvas({ pixelRatio });
+      const canvas = document.createElement("canvas");
+      canvas.width = source.width;
+      canvas.height = source.height;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(source, 0, 0);
+        return canvas.toDataURL("image/jpeg", 0.9);
+      }
+    } catch {
+      // cai no PNG abaixo
+    }
+  }
+  return stage.toDataURL?.({ pixelRatio });
 };
 
 type TransformerRefShape = {
@@ -174,7 +200,24 @@ const IS_LOCALHOST =
 const ORDER_API_URL = String(
   import.meta.env.VITE_ORDER_API_URL ?? (IS_LOCALHOST ? "/api/orders" : ""),
 ).trim();
-const ORDER_API_HEALTH_URL = ORDER_API_URL ? ORDER_API_URL.replace(/\/orders\/?$/, "/health") : "";
+// Tempo máximo que o cliente espera a confirmação do backend antes do WhatsApp abrir.
+const WHATSAPP_MAX_WAIT_MS = 6000;
+
+/** Tela mostrada na aba pré-aberta enquanto o pedido é salvo (antes era about:blank vazio). */
+const writeWhatsAppWaitingPage = (win: Window) => {
+  try {
+    win.document.title = "Abrindo WhatsApp…";
+    win.document.body.innerHTML = `
+      <div style="font-family:system-ui,-apple-system,sans-serif;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#F5F1EC;color:#082C4A;text-align:center;padding:24px">
+        <div style="width:44px;height:44px;border:4px solid #d7e3ea;border-top-color:#25D366;border-radius:50%;animation:s 0.8s linear infinite"></div>
+        <p style="font-size:18px;font-weight:600;margin:0">Salvando seu pedido…</p>
+        <p style="font-size:14px;opacity:.7;margin:0">O WhatsApp abre em instantes com tudo preenchido.</p>
+        <style>@keyframes s{to{transform:rotate(360deg)}}</style>
+      </div>`;
+  } catch {
+    // Alguns navegadores não permitem escrever na janela: segue com a aba em branco.
+  }
+};
 
 // Preços de referência (a partir de, por peça, 1 unidade) — confirme no orçamento final
 const PRODUCTS: ProductOption[] = [
@@ -816,7 +859,8 @@ export function PersonalizeApp() {
       if (activeStage?.toDataURL) {
         // pixelRatio compensa o escalonamento responsivo para que o preview
         // capturado seja sempre ~1800x1800 (independente do tamanho do canvas em tela)
-        previews[sideName] = activeStage.toDataURL({ pixelRatio: 2 / Math.max(stageScale, 0.0001) });
+        const preview = stageToJpegDataUrl(activeStage, 2 / Math.max(stageScale, 0.0001));
+        if (preview) previews[sideName] = preview;
       }
     }
 
@@ -1143,16 +1187,7 @@ export function PersonalizeApp() {
     if (!hasOrderApi) return { ok: false, skipped: true };
 
     try {
-      if (ORDER_API_HEALTH_URL) {
-        const health = await fetch(ORDER_API_HEALTH_URL, { method: "GET" });
-        if (!health.ok) {
-          return {
-            ok: false,
-            error: `Backend indisponivel (${health.status}). Rode \`npm run dev:api\` para salvar localmente.`,
-          };
-        }
-      }
-
+      // (Sem health check antes: era uma ida-e-volta extra a cada pedido.)
       const response = await fetch(ORDER_API_URL, {
         method: "POST",
         headers: {
@@ -1242,18 +1277,50 @@ export function PersonalizeApp() {
     setSuccessMessage("");
     setBackendMessage("");
 
-    // Pré-abre janela do WhatsApp AGORA (dentro do clique) para escapar do popup blocker.
-    // A URL real é setada depois que tivermos o código do pedido.
+    // Pré-abre janela do WhatsApp AGORA (dentro do clique) para escapar do popup blocker,
+    // com uma tela de "salvando" no lugar da página em branco.
     const shouldOpenWhatsAppNow = !hasOrderApi || sendViaWhatsApp;
-    const whatsappWindow = shouldOpenWhatsAppNow ? window.open("about:blank", "_blank") : null;
+    const whatsappWindow = shouldOpenWhatsAppNow ? window.open("", "_blank") : null;
+    if (whatsappWindow) writeWhatsAppWaitingPage(whatsappWindow);
+
+    let whatsappOpened = false;
+    const openWhatsAppForOrder = (win: Window | null, orderCode: string) => {
+      if (whatsappOpened || !selectedProduct) return;
+      whatsappOpened = true;
+      const message = buildWhatsAppMessage(orderCode);
+      const whatsappUrl = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`;
+      trackWhatsAppClick(selectedProduct.name, "Personalize", "order-submit");
+
+      if (win && !win.closed) {
+        // Usa a janela pré-aberta (não é bloqueada por popup blocker)
+        win.location.href = whatsappUrl;
+      } else {
+        // Fallback: tenta abrir agora mesmo
+        window.open(whatsappUrl, "_blank", "noopener,noreferrer");
+      }
+    };
 
     const localOrderCode = generateOrderCode();
     let apiResult: OrderApiResult = { ok: false, skipped: true };
     const payload = buildOrderPayload(localOrderCode);
     let backupDownloaded = false;
 
-    if (payload && hasOrderApi) {
-      apiResult = await submitOrderToApi(payload);
+    // O código do pedido é gerado aqui no navegador, então o WhatsApp não depende
+    // do backend. Esperamos a confirmação no máximo WHATSAPP_MAX_WAIT_MS; se a
+    // conexão estiver lenta, o WhatsApp abre e o envio continua nesta aba.
+    const apiPromise = payload && hasOrderApi ? submitOrderToApi(payload) : null;
+    if (apiPromise && shouldOpenWhatsAppNow) {
+      const settledInTime = await Promise.race([
+        apiPromise.then(() => true),
+        new Promise<false>((resolve) => setTimeout(() => resolve(false), WHATSAPP_MAX_WAIT_MS)),
+      ]);
+      if (!settledInTime && selectedProduct) {
+        openWhatsAppForOrder(whatsappWindow, localOrderCode);
+      }
+    }
+
+    if (payload && apiPromise) {
+      apiResult = await apiPromise;
       const finalOrderCode = apiResult.orderId || payload.orderCode;
 
       if (apiResult.ok) {
@@ -1285,17 +1352,7 @@ export function PersonalizeApp() {
     const finalOrderCode = apiResult.orderId || payload?.orderCode || localOrderCode;
 
     if (shouldOpenWhatsApp) {
-      const message = buildWhatsAppMessage(finalOrderCode);
-      const whatsappUrl = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`;
-      trackWhatsAppClick(selectedProduct.name, "Personalize", "order-submit");
-
-      if (whatsappWindow && !whatsappWindow.closed) {
-        // Usa a janela pré-aberta (não é bloqueada por popup blocker)
-        whatsappWindow.location.href = whatsappUrl;
-      } else {
-        // Fallback: tenta abrir agora mesmo
-        window.open(whatsappUrl, "_blank", "noopener,noreferrer");
-      }
+      openWhatsAppForOrder(whatsappWindow, finalOrderCode);
 
       if (apiResult.ok) {
         setSuccessMessage("Pedido salvo e enviado no WhatsApp com sucesso.");

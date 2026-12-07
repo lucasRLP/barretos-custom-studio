@@ -105,22 +105,21 @@ const walkDir = (dirPath) => {
   return results;
 };
 
+// Envia pastas e arquivos em paralelo (antes era um por um: ~20s por pedido).
 const uploadFolderRecursive = async (drive, localPath, parentId) => {
-  const uploaded = [];
   const entries = walkDir(localPath);
 
-  for (const entry of entries) {
-    if (entry.type === "dir") {
-      const subFolder = await createFolder(drive, entry.name, parentId);
-      const children = await uploadFolderRecursive(drive, entry.path, subFolder.id);
-      uploaded.push({ type: "dir", name: entry.name, id: subFolder.id, children });
-    } else {
+  return Promise.all(
+    entries.map(async (entry) => {
+      if (entry.type === "dir") {
+        const subFolder = await createFolder(drive, entry.name, parentId);
+        const children = await uploadFolderRecursive(drive, entry.path, subFolder.id);
+        return { type: "dir", name: entry.name, id: subFolder.id, children };
+      }
       const file = await uploadFile(drive, entry.path, parentId);
-      uploaded.push({ type: "file", name: entry.name, id: file.id, webViewLink: file.webViewLink });
-    }
-  }
-
-  return uploaded;
+      return { type: "file", name: entry.name, id: file.id, webViewLink: file.webViewLink };
+    }),
+  );
 };
 
 export const uploadOrderToDrive = async ({ orderCode, orderDir, zipPath }) => {
@@ -135,12 +134,10 @@ export const uploadOrderToDrive = async ({ orderCode, orderDir, zipPath }) => {
 
   try {
     const folder = await createFolder(drive, orderCode, FOLDER_ID);
-    await uploadFolderRecursive(drive, orderDir, folder.id);
-
-    let zipInfo = null;
-    if (zipPath && fs.existsSync(zipPath)) {
-      zipInfo = await uploadFile(drive, zipPath, folder.id);
-    }
+    const [, zipInfo] = await Promise.all([
+      uploadFolderRecursive(drive, orderDir, folder.id),
+      zipPath && fs.existsSync(zipPath) ? uploadFile(drive, zipPath, folder.id) : null,
+    ]);
 
     return {
       uploaded: true,

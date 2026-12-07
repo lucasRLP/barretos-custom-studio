@@ -296,7 +296,8 @@ const createOrderPdf = async ({ payload, outputPath }) => {
 const createZipFromFolder = (sourceFolder, zipOutputPath) =>
   new Promise((resolve, reject) => {
     const output = fs.createWriteStream(zipOutputPath);
-    const archive = archiver("zip", { zlib: { level: 9 } });
+    // Imagens PNG/JPG já vêm comprimidas: nível 9 só gastava CPU.
+    const archive = archiver("zip", { zlib: { level: 1 } });
 
     output.on("close", () => resolve(zipOutputPath));
     output.on("error", reject);
@@ -306,6 +307,46 @@ const createZipFromFolder = (sourceFolder, zipOutputPath) =>
     archive.directory(sourceFolder, path.basename(sourceFolder));
     archive.finalize();
   });
+
+// Gera PDF + ZIP e envia ao Drive. Nunca lança: erros vão pro log (Cloud Logging).
+const finishOrder = async ({ orderCode, orderDir, pdfPath, zipPath, payload }) => {
+  const startedAt = Date.now();
+  try {
+    await createOrderPdf({ payload, outputPath: pdfPath });
+    await createZipFromFolder(orderDir, zipPath);
+    const driveResult = await uploadOrderToDrive({ orderCode, orderDir, zipPath });
+    const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
+    if (driveResult.error) {
+      console.error(`[order ${orderCode}] Drive FALHOU em ${seconds}s: ${driveResult.error}`);
+    } else {
+      console.log(`[order ${orderCode}] concluido em ${seconds}s (drive: ${driveResult.uploaded ? "ok" : "desativado"})`);
+    }
+    return driveResult;
+  } catch (error) {
+    console.error(`[order ${orderCode}] FALHA no processamento:`, error);
+    return { uploaded: false, error: error instanceof Error ? error.message : "falha no processamento" };
+  }
+};
+
+// Jobs em andamento — no desligamento (SIGTERM) esperamos eles terminarem.
+const pendingJobs = new Set();
+const trackBackgroundJob = (promise) => {
+  pendingJobs.add(promise);
+  promise.finally(() => pendingJobs.delete(promise));
+};
+
+const shutdown = async (signal) => {
+  if (pendingJobs.size) {
+    console.log(`[orders-api] ${signal}: aguardando ${pendingJobs.size} pedido(s) em processamento`);
+    await Promise.race([
+      Promise.allSettled([...pendingJobs]),
+      new Promise((resolve) => setTimeout(resolve, 9000)),
+    ]);
+  }
+  process.exit(0);
+};
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
 
 app.get("/api/health", (_req, res) => {
   res.json({ ok: true, service: "orders-api", drive: isDriveEnabled() });
@@ -390,12 +431,38 @@ app.post("/api/orders", async (req, res) => {
       JSON.stringify(normalizedPayload.customization?.sideItems || {}, null, 2),
       "utf8",
     );
-    await createOrderPdf({ payload: normalizedPayload, outputPath: pdfPath });
-    await createZipFromFolder(orderDir, zipPath);
 
-    // Upload para Google Drive (opcional — ativado via variáveis de ambiente)
-    const driveResult = await uploadOrderToDrive({ orderCode, orderDir, zipPath });
+    const storage = {
+      type: "local",
+      orderDir,
+      orderJson: orderJsonPath,
+      printPositionsJson: printPositionsPath,
+      reportPdf: pdfPath,
+      zipFile: zipPath,
+      previews: savedPreviews,
+      artworks: savedArtworks,
+    };
 
+    // PDF + ZIP + upload pro Drive levam ~20s. Por padrão respondemos ao site
+    // assim que os arquivos do pedido estão salvos e terminamos o resto em
+    // segundo plano (no Cloud Run exige --no-cpu-throttling). `?sync=1` ou
+    // ORDER_PROCESSING=sync mantém o comportamento antigo (espera tudo).
+    const runSync = req.query.sync === "1" || process.env.ORDER_PROCESSING === "sync";
+    const job = { orderCode, orderDir, pdfPath, zipPath, payload: normalizedPayload };
+
+    if (!runSync) {
+      trackBackgroundJob(finishOrder(job));
+      res.json({
+        ok: true,
+        orderId: orderCode,
+        message: "Pedido recebido. Ficha técnica, ZIP e Drive sendo processados.",
+        storage,
+        drive: { queued: true },
+      });
+      return;
+    }
+
+    const driveResult = await finishOrder(job);
     const driveSummary = driveResult.uploaded
       ? ` Enviado também ao Google Drive (pasta ${orderCode}).`
       : driveResult.error
@@ -406,16 +473,7 @@ app.post("/api/orders", async (req, res) => {
       ok: true,
       orderId: orderCode,
       message: `Pedido salvo com pacote técnico (PDF + ZIP).${driveSummary}`,
-      storage: {
-        type: "local",
-        orderDir,
-        orderJson: orderJsonPath,
-        printPositionsJson: printPositionsPath,
-        reportPdf: pdfPath,
-        zipFile: zipPath,
-        previews: savedPreviews,
-        artworks: savedArtworks,
-      },
+      storage,
       drive: driveResult,
     });
   } catch (error) {
