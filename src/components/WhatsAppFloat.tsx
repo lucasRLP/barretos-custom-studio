@@ -1,7 +1,13 @@
 import { MessageCircle } from "lucide-react";
+import { useLocation } from "react-router-dom";
 import { generateWhatsAppLink, trackWhatsAppClick } from "@/lib/constants";
 
 export function WhatsAppFloat() {
+  // No personalizador o fluxo já termina no WhatsApp e, no celular, o botão
+  // flutuante cobria a barra fixa de "Continuar".
+  const { pathname } = useLocation();
+  const hideOnMobile = pathname.startsWith("/personalize");
+
   const handleClick = () => {
     trackWhatsAppClick("Geral", "Floating Button", "float");
     window.open(generateWhatsAppLink("Geral", "Floating Button", "float"), "_blank");
@@ -10,7 +16,7 @@ export function WhatsAppFloat() {
   return (
     <button
       onClick={handleClick}
-      className="whatsapp-float group"
+      className={`whatsapp-float group ${hideOnMobile ? "max-md:hidden" : ""}`}
       aria-label="Falar no WhatsApp"
     >
       <MessageCircle className="h-6 w-6 group-hover:scale-110 transition-transform" />

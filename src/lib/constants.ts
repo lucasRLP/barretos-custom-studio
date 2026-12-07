@@ -15,7 +15,7 @@ export const COMPANY_INFO = {
 
 // Faixa informativa (strip banner) — aparece no topo do site
 export const INFO_STRIPS = [
-  "Prazo de produção: 5 dias úteis",
+  "Produção a partir de 5 dias úteis",
   "Sem pedido mínimo",
   "Envio para todo o Brasil",
   "Seg-Sex 9h às 16h30",
@@ -319,7 +319,7 @@ export const FAQS = [
   {
     question: "Qual o prazo de produção?",
     answer:
-      "5 dias úteis após aprovação da arte. Envio para todo o Brasil por transportadora ou Correios (prazo de frete à parte). Em casos urgentes, consulte a produção expressa.",
+      "A partir de 5 dias úteis após a aprovação da arte, conforme a quantidade. Envio para todo o Brasil por transportadora ou Correios (prazo de frete à parte). Em casos urgentes, consulte a produção expressa.",
   },
   {
     question: "Quais formas de pagamento vocês aceitam?",

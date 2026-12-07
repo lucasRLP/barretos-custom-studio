@@ -13,13 +13,17 @@ import {
 } from "@/lib/analytics";
 import { getProductImage } from "@/lib/productImages";
 import {
+  AlertTriangle,
+  Check,
   ChevronLeft,
   ChevronRight,
-  ClipboardList,
+  ImagePlus,
   MessageCircle,
-  Palette,
-  Shirt,
-  UserRound,
+  Minus,
+  Plus,
+  RotateCcw,
+  Trash2,
+  Type,
 } from "lucide-react";
 
 const CANVAS_W = 900;
@@ -167,9 +171,11 @@ type OrderApiPayload = {
   };
   customer: {
     name: string;
+    company: string;
     whatsapp: string;
     email: string;
     city: string;
+    deadline: string;
     notes: string;
   };
 };
@@ -268,12 +274,63 @@ const PRODUCTS: ProductOption[] = [
   },
 ];
 
-const STEP_ORDER: { id: StepId; label: string; icon: React.ElementType }[] = [
-  { id: "product", label: "Produto", icon: Shirt },
-  { id: "details", label: "Detalhes do pedido", icon: ClipboardList },
-  { id: "customize", label: "Personalizar", icon: Palette },
-  { id: "contact", label: "Seus dados", icon: UserRound },
+const STEP_ORDER: { id: StepId; label: string; shortLabel: string }[] = [
+  { id: "product", label: "Produto", shortLabel: "Produto" },
+  { id: "details", label: "Quantidades", shortLabel: "Qtd." },
+  { id: "customize", label: "Personalizar", shortLabel: "Arte" },
+  { id: "contact", label: "Seus dados", shortLabel: "Dados" },
 ];
+
+const LEAD_TIME_COPY = "a partir de 5 dias úteis, conforme a quantidade";
+
+/** Nome legível da cor (estoque) — o WhatsApp e o resumo não mostram mais o hex cru. */
+const colorLabel = (hex: string) => {
+  const stock = STOCK_COLORS.find((c) => c.hex.toLowerCase() === hex.toLowerCase());
+  return stock ? stock.name : `Personalizada (${hex.toUpperCase()})`;
+};
+
+/** Luminância relativa simples para escolher texto claro/escuro sobre a peça. */
+const isDarkColor = (hex: string) => {
+  const value = hex.replace("#", "");
+  if (value.length !== 6) return false;
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(value.slice(i, i + 2), 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.5;
+};
+
+const phoneDigits = (value: string) => value.replace(/\D/g, "").slice(0, 11);
+
+/** Máscara (21) 99999-9999 enquanto digita. */
+const formatPhone = (value: string) => {
+  const d = phoneDigits(value);
+  if (d.length <= 2) return d.length ? `(${d}` : "";
+  if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
+  if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+};
+
+const isValidEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+
+/** Detecta logo com fundo sólido (cantos opacos) para avisar o cliente. */
+const hasOpaqueBackground = (image: HTMLImageElement) => {
+  try {
+    const size = 32;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return false;
+    ctx.drawImage(image, 0, 0, size, size);
+    const corners = [
+      [0, 0],
+      [size - 1, 0],
+      [0, size - 1],
+      [size - 1, size - 1],
+    ];
+    return corners.every(([x, y]) => ctx.getImageData(x, y, 1, 1).data[3] > 250);
+  } catch {
+    return false;
+  }
+};
 
 const MOCKUP_URLS: Record<Side, string> = {
   front: "/assets/tshirt-front.png",
@@ -290,28 +347,17 @@ const SIDE_LABEL: Record<Side, string> = {
   back: "Costas",
 };
 
+// Só fontes que de fato renderizam no navegador do cliente (a lista antiga tinha
+// 21 opções, várias não carregadas, que caíam na fonte padrão sem aviso).
 const FONT_OPTIONS: string[] = [
   "Plus Jakarta Sans",
   "Arial",
-  "Roboto",
-  "Poppins",
-  "Montserrat",
-  "Open Sans",
-  "Lato",
-  "Nunito",
-  "Merriweather",
-  "Playfair Display",
-  "Oswald",
-  "Bebas Neue",
-  "Anton",
   "Verdana",
-  "Tahoma",
   "Trebuchet MS",
   "Georgia",
   "Times New Roman",
   "Courier New",
   "Impact",
-  "Comic Sans MS",
 ];
 
 const DEFAULT_PRINT_PROFILES: PrintProfilesBySide = {
@@ -689,6 +735,48 @@ function CanvasImageItem({
   );
 }
 
+const inputClass = (hasError: boolean) =>
+  `mt-1.5 w-full h-11 rounded-lg border bg-background px-3 text-base md:text-sm text-foreground placeholder:text-[hsl(204_20%_45%)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+    hasError ? "border-destructive" : "border-border"
+  }`;
+
+function Field({
+  id,
+  label,
+  required,
+  hint,
+  error,
+  children,
+}: {
+  id: string;
+  label: string;
+  required?: boolean;
+  hint?: string;
+  error?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div>
+      <label htmlFor={id} className="text-sm font-medium text-foreground">
+        {label}
+        {required && (
+          <span className="text-destructive" aria-hidden>
+            {" "}*
+          </span>
+        )}
+      </label>
+      {children}
+      {error ? (
+        <p id={`${id}-error`} className="mt-1 text-xs font-medium text-destructive">
+          {error}
+        </p>
+      ) : hint ? (
+        <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
+      ) : null}
+    </div>
+  );
+}
+
 export function PersonalizeApp() {
   const [step, setStep] = useState<StepId>("product");
   const [selectedProductId, setSelectedProductId] = useState<string>("");
@@ -707,17 +795,33 @@ export function PersonalizeApp() {
 
   const [customer, setCustomer] = useState({
     name: "",
+    company: "",
     whatsapp: "",
     email: "",
     city: "",
+    deadline: "",
     notes: "",
   });
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
 
   const [editorError, setEditorError] = useState("");
+  const [artworkWarning, setArtworkWarning] = useState("");
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [formError, setFormError] = useState("");
-  const [successMessage, setSuccessMessage] = useState("");
-  const [backendMessage, setBackendMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isCapturing, setIsCapturing] = useState(false);
+  // Após enviar, o assistente vira uma tela de confirmação (sem reenvio duplicado).
+  const [submittedOrder, setSubmittedOrder] = useState<{
+    code: string;
+    whatsappUrl: string;
+    saved: boolean;
+  } | null>(null);
+
+  const wizardRef = useRef<HTMLDivElement | null>(null);
+  const stepHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const hasNavigatedRef = useRef(false);
+  const isCoarsePointer =
+    typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches;
   const [sendViaWhatsApp, setSendViaWhatsApp] = useState(true);
   const [uploadedArtworks, setUploadedArtworks] = useState<Record<string, UploadedArtwork>>({});
   const [stagePreviews, setStagePreviews] = useState<Partial<Record<Side, string>>>({});
@@ -821,11 +925,24 @@ export function PersonalizeApp() {
 
   const currentStepIndex = STEP_ORDER.findIndex((stepItem) => stepItem.id === step);
 
+  const fieldErrors = {
+    name: customer.name.trim().length < 2 ? "Informe seu nome." : "",
+    whatsapp:
+      phoneDigits(customer.whatsapp).length < 10
+        ? "Informe o WhatsApp com DDD, ex.: (21) 99999-9999."
+        : "",
+    email:
+      customer.email.trim() && !isValidEmail(customer.email)
+        ? "Confira o email, ex.: voce@empresa.com."
+        : "",
+  };
+  const contactIsValid = !fieldErrors.name && !fieldErrors.whatsapp && !fieldErrors.email;
+
   const canProceedFromStep = (stepId: StepId) => {
     if (stepId === "product") return Boolean(selectedProduct);
     if (stepId === "details") return totalQty > 0;
     if (stepId === "customize") return true;
-    if (stepId === "contact") return Boolean(customer.name.trim() && customer.whatsapp.trim());
+    if (stepId === "contact") return contactIsValid;
     return false;
   };
 
@@ -850,6 +967,7 @@ export function PersonalizeApp() {
     const sidesToCapture = selectedProduct?.sides ?? DEFAULT_SIDES;
 
     setSelectedId(null);
+    setIsCapturing(true);
 
     for (const sideName of sidesToCapture) {
       setSide(sideName);
@@ -864,6 +982,7 @@ export function PersonalizeApp() {
       }
     }
 
+    setIsCapturing(false);
     setSide(originalSide);
     await waitForNextPaint();
 
@@ -898,6 +1017,58 @@ export function PersonalizeApp() {
     if (prev) setStep(prev.id);
   };
 
+  // Acorda o servidor (Cloud Run desliga quando ocioso e leva ~4s para ligar)
+  // enquanto o cliente monta o pedido, para o envio final ser instantâneo.
+  useEffect(() => {
+    if (!hasOrderApi || (step !== "product" && step !== "contact")) return;
+    const healthUrl = ORDER_API_URL.replace(/\/orders\/?$/, "/health");
+    fetch(healthUrl, { method: "GET", cache: "no-store" }).catch(() => undefined);
+  }, [step, hasOrderApi]);
+
+  useEffect(() => {
+    if (contactIsValid) setFormError("");
+  }, [contactIsValid]);
+
+  // Textos ainda na cor padrão (preto/branco) acompanham a cor da peça, para
+  // não ficarem ilegíveis quando o cliente troca a cor depois de escrever.
+  useEffect(() => {
+    const target = isDarkColor(productColor) ? "#FFFFFF" : "#111111";
+    const isDefaultFill = (fill: string) => ["#ffffff", "#111111"].includes(fill.toLowerCase());
+    setDesigns((previous) => {
+      let changed = false;
+      const next = { ...previous };
+      (Object.keys(previous) as Side[]).forEach((sideName) => {
+        next[sideName] = {
+          items: previous[sideName].items.map((item) => {
+            if (item.type === "text" && isDefaultFill(item.fill) && item.fill !== target) {
+              changed = true;
+              return { ...item, fill: target };
+            }
+            return item;
+          }),
+        };
+      });
+      return changed ? next : previous;
+    });
+  }, [productColor]);
+
+  // A cada troca de etapa: leva o topo do assistente para a tela (antes o
+  // cliente caía no FAQ ou com o título escondido sob o menu) e foca o título.
+  useEffect(() => {
+    if (!hasNavigatedRef.current) {
+      hasNavigatedRef.current = true;
+      return;
+    }
+    const root = wizardRef.current;
+    if (root) {
+      const top = root.getBoundingClientRect().top;
+      if (top < 0 || top > window.innerHeight * 0.4) {
+        root.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }
+    stepHeadingRef.current?.focus({ preventScroll: true });
+  }, [step, submittedOrder]);
+
   useEffect(() => {
     if (!selectedProduct) return;
 
@@ -915,9 +1086,8 @@ export function PersonalizeApp() {
     setSelectedId(null);
     setProductColor("#ffffff");
     setEditorError("");
+    setArtworkWarning("");
     setFormError("");
-    setSuccessMessage("");
-    setBackendMessage("");
     setSendViaWhatsApp(true);
     // Ao selecionar/trocar produto, avança automaticamente para detalhes
     setStep("details");
@@ -956,12 +1126,14 @@ export function PersonalizeApp() {
       id,
       type: "text",
       text: "Sua marca",
-      x: printArea.x + 20,
-      y: printArea.y + 30,
-      width: Math.min(280, printArea.w - 20),
-      fontSize: 36,
-      fill: "#111111",
-      align: "left",
+      x: printArea.x + 10,
+      // abaixo da arte já existente, para não nascer em cima do logo
+      y: printArea.y + (sideItems.length > 0 ? printArea.h * 0.68 : printArea.h * 0.4),
+      width: Math.max(60, printArea.w - 20),
+      fontSize: Math.min(36, Math.round(printArea.w / 7)),
+      // texto claro em peça escura e vice-versa (antes nascia preto no marinho)
+      fill: isDarkColor(productColor) ? "#FFFFFF" : "#111111",
+      align: "center",
       rotation: 0,
       fontFamily: FONT_OPTIONS[0],
     };
@@ -976,33 +1148,44 @@ export function PersonalizeApp() {
     setSelectedId(id);
   };
 
-  const removeSelected = () => {
-    if (!selectedId) return;
-
+  const removeSelectedById = (targetId: string) => {
     setDesigns((previous) => ({
       ...previous,
       [side]: {
-        items: previous[side].items.filter((item) => item.id !== selectedId),
+        items: previous[side].items.filter((item) => item.id !== targetId),
       },
     }));
 
     setUploadedArtworks((previous) => {
-      const artwork = previous[selectedId];
+      const artwork = previous[targetId];
       if (artwork?.objectUrl) {
         URL.revokeObjectURL(artwork.objectUrl);
       }
 
       const next = { ...previous };
-      delete next[selectedId];
+      delete next[targetId];
       return next;
     });
 
+    if (uploadedArtworks[targetId]) setArtworkWarning("");
     setSelectedId(null);
+  };
+
+  const removeSelected = () => {
+    if (selectedId) removeSelectedById(selectedId);
   };
 
   const onUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (!file) return;
+    event.target.value = "";
+    if (file) await addArtworkFile(file);
+  };
+
+  const addArtworkFile = async (file: File) => {
+    if (!file.type.startsWith("image/") && !/\.svg$/i.test(file.name)) {
+      setEditorError("Envie uma imagem (PNG, JPG ou SVG).");
+      return;
+    }
 
     const uploadSide = side;
     const src = URL.createObjectURL(file);
@@ -1052,13 +1235,17 @@ export function PersonalizeApp() {
 
       setSelectedId(id);
       setEditorError("");
+      setArtworkWarning(
+        file.type !== "image/svg+xml" && hasOpaqueBackground(image)
+          ? "Sua imagem tem fundo. Se quiser estampar só o desenho, envie um PNG sem fundo — ou explique nas observações que nossa equipe ajusta."
+          : "",
+      );
     };
 
     image.onerror = () => {
       URL.revokeObjectURL(src);
-      setEditorError("Falha ao carregar a imagem enviada.");
+      setEditorError("Não conseguimos abrir essa imagem. Tente outro arquivo PNG, JPG ou SVG.");
     };
-    event.target.value = "";
   };
 
   const clampDrag = (node: CanvasNode) => {
@@ -1077,10 +1264,21 @@ export function PersonalizeApp() {
     transformer?.getLayer()?.batchDraw();
   };
 
+  const MAX_QTY_PER_SIZE = 9999;
+
   const changeQty = (size: string, delta: number) => {
     setQtyBySize((previous) => ({
       ...previous,
-      [size]: Math.max(0, (previous[size] ?? 0) + delta),
+      [size]: Math.min(MAX_QTY_PER_SIZE, Math.max(0, (previous[size] ?? 0) + delta)),
+    }));
+  };
+
+  // Quantidade digitável: pedidos de 50-200 peças não dependem mais de cliques no "+".
+  const setQty = (size: string, raw: string) => {
+    const parsed = Number.parseInt(raw.replace(/\D/g, ""), 10);
+    setQtyBySize((previous) => ({
+      ...previous,
+      [size]: Number.isFinite(parsed) ? Math.min(MAX_QTY_PER_SIZE, Math.max(0, parsed)) : 0,
     }));
   };
 
@@ -1114,7 +1312,7 @@ export function PersonalizeApp() {
       },
       shipping: {
         freight: "to_be_calculated",
-        note: "Frete calculado separadamente apos validacao do pedido.",
+        note: "Frete calculado separadamente após validação do pedido.",
       },
       customization: {
         sideProfiles: {
@@ -1154,33 +1352,36 @@ export function PersonalizeApp() {
         ],
       },
       customer: {
-        name: customer.name,
-        whatsapp: customer.whatsapp,
-        email: customer.email,
-        city: customer.city,
-        notes: customer.notes,
+        name: customer.name.trim(),
+        company: customer.company.trim(),
+        whatsapp: customer.whatsapp.trim(),
+        email: customer.email.trim(),
+        city: customer.city.trim(),
+        deadline: customer.deadline,
+        notes: customer.notes.trim(),
       },
     };
   };
 
-  const downloadOrderBackup = (payload: OrderApiPayload, orderCode: string) => {
+  // Se o servidor falhar, guarda um resumo (sem imagens) no navegador do cliente,
+  // em vez de baixar um .json no computador dele como antes.
+  const keepLocalOrderSummary = (payload: OrderApiPayload) => {
     try {
-      const fileName = `${orderCode || "pedido"}-backup.json`;
-      const blob = new Blob([JSON.stringify(payload, null, 2)], {
-        type: "application/json;charset=utf-8",
-      });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = fileName;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      return true;
+      const { assets: _assets, customization, ...summary } = payload;
+      const light = { ...summary, customization: { sideProfiles: customization.sideProfiles } };
+      const key = "barretos-pedidos-pendentes";
+      const list = JSON.parse(window.localStorage.getItem(key) || "[]");
+      list.push(light);
+      window.localStorage.setItem(key, JSON.stringify(list.slice(-10)));
     } catch {
-      return false;
+      // armazenamento indisponível: o pedido segue pelo WhatsApp
     }
+  };
+
+  const formatDeadline = (value: string) => {
+    if (!value) return "";
+    const [y, m, d] = value.split("-");
+    return d && m && y ? `${d}/${m}/${y}` : value;
   };
 
   const submitOrderToApi = async (payload: OrderApiPayload): Promise<OrderApiResult> => {
@@ -1210,7 +1411,7 @@ export function PersonalizeApp() {
       if (!response.ok) {
         return {
           ok: false,
-          error: body.message || `Falha no backend (${response.status}).`,
+          error: `http_${response.status}${body.message ? `: ${body.message}` : ""}`,
         };
       }
 
@@ -1220,14 +1421,10 @@ export function PersonalizeApp() {
         message: body.message || (body.drive?.uploaded ? "Pedido salvo e enviado ao Google Drive." : "Pedido salvo no backend."),
       };
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Erro ao enviar pedido para o backend.";
-      const isNetworkFailure = /Failed to fetch|NetworkError|ERR_CONNECTION_REFUSED/i.test(message);
+      // Detalhe técnico só para o analytics (trackLeadError); o cliente vê uma mensagem humana.
       return {
         ok: false,
-        error: isNetworkFailure
-          ? "Falha de conexao com o backend. Inicie a API com `npm run dev:api` (ou `npm run dev:full`)."
-          : message,
+        error: error instanceof Error ? `network: ${error.message}` : "network_error",
       };
     }
   };
@@ -1239,25 +1436,32 @@ export function PersonalizeApp() {
       filledSizes.map((item) => `${item.size}: ${item.value}`).join("\n") ||
       "Nenhuma quantidade escolhida";
 
+    const sideLine = (target: Side) => {
+      const count = designs[target].items.length;
+      if (count === 0) return `- ${SIDE_LABEL[target]}: sem estampa`;
+      return `- ${SIDE_LABEL[target]}: ${count} elemento(s) — ${resolvePrintProfileBySide(target).label}`;
+    };
+    const optional = (label: string, value: string) => (value ? `${label}: ${value}\n` : "");
+
     return (
-      `Ola! Vim pelo Personalizador Online da BARRETOS e quero fechar meu pedido.\n\n` +
-      `Codigo do pedido: ${orderCode}\n` +
+      `Olá! Vim pelo Personalizador Online da BARRETO'S e quero fechar meu pedido.\n\n` +
+      `Código do pedido: ${orderCode}\n` +
       `Produto: ${selectedProduct.name}\n` +
+      `Cor: ${colorLabel(productColor)}\n` +
       `Quantidade por tamanho:\n${qtyLines}\n` +
-      `Valor unitario: ${money(unitPrice)}\n` +
-      `Total estimado (produtos): ${money(totalPrice)} + frete\n` +
-      `Frete: calculado separadamente\n\n` +
-      `Personalizacao:\n` +
-      `- Cor base: ${productColor}\n` +
-      `- Frente: ${designs.front.items.length} elemento(s)\n` +
-      `- Costas: ${designs.back.items.length} elemento(s)\n\n` +
+      `Total: ${totalQty} peça(s)\n` +
+      `Valor unitário de referência: ${money(unitPrice)}\n` +
+      `Total estimado (sem frete): ${money(totalPrice)}\n\n` +
+      `Estampa:\n${sideLine("front")}\n${sideLine("back")}\n\n` +
       `Dados do cliente:\n` +
-      `Nome: ${customer.name}\n` +
-      `WhatsApp: ${customer.whatsapp}\n` +
-      `Email: ${customer.email || "Nao informado"}\n` +
-      `Cidade: ${customer.city || "Nao informado"}\n` +
-      `${customer.notes ? `Observacoes: ${customer.notes}\n` : ""}\n` +
-      `Origem: Personalizador Online`
+      `Nome: ${customer.name.trim()}\n` +
+      optional("Empresa/escola", customer.company.trim()) +
+      `WhatsApp: ${customer.whatsapp.trim()}\n` +
+      optional("Email", customer.email.trim()) +
+      optional("Cidade", customer.city.trim()) +
+      optional("Prazo desejado", formatDeadline(customer.deadline)) +
+      optional("Observações", customer.notes.trim()) +
+      `\nOrigem: Personalizador Online`
     );
   };
 
@@ -1267,15 +1471,16 @@ export function PersonalizeApp() {
       return;
     }
 
-    if (!customer.name.trim() || !customer.whatsapp.trim()) {
-      setFormError("Preencha nome e WhatsApp para enviar o pedido.");
+    if (isSubmitting || submittedOrder) return;
+
+    if (!contactIsValid) {
+      setTouched({ name: true, whatsapp: true, email: true });
+      setFormError("Confira os campos destacados para enviar o pedido.");
       return;
     }
 
     setIsSubmitting(true);
     setFormError("");
-    setSuccessMessage("");
-    setBackendMessage("");
 
     // Pré-abre janela do WhatsApp AGORA (dentro do clique) para escapar do popup blocker,
     // com uma tela de "salvando" no lugar da página em branco.
@@ -1303,7 +1508,6 @@ export function PersonalizeApp() {
     const localOrderCode = generateOrderCode();
     let apiResult: OrderApiResult = { ok: false, skipped: true };
     const payload = buildOrderPayload(localOrderCode);
-    let backupDownloaded = false;
 
     // O código do pedido é gerado aqui no navegador, então o WhatsApp não depende
     // do backend. Esperamos a confirmação no máximo WHATSAPP_MAX_WAIT_MS; se a
@@ -1321,10 +1525,8 @@ export function PersonalizeApp() {
 
     if (payload && apiPromise) {
       apiResult = await apiPromise;
-      const finalOrderCode = apiResult.orderId || payload.orderCode;
 
       if (apiResult.ok) {
-        setBackendMessage("Pedido enviado com sucesso.");
         if (selectedProductId && isProductCategory(selectedProductId)) {
           trackGenerateLead({
             category: selectedProductId,
@@ -1335,16 +1537,10 @@ export function PersonalizeApp() {
           });
         }
       } else {
-        setFormError(apiResult.error || "Nao foi possivel salvar no backend.");
         if (selectedProductId && isProductCategory(selectedProductId)) {
           trackLeadError(selectedProductId, apiResult.error || "backend_failure");
         }
-        backupDownloaded = downloadOrderBackup(payload, finalOrderCode);
-        if (backupDownloaded) {
-          setBackendMessage(
-            `Backend indisponivel. Backup local baixado (${finalOrderCode}-backup.json).`,
-          );
-        }
+        keepLocalOrderSummary(payload);
       }
     }
 
@@ -1353,105 +1549,233 @@ export function PersonalizeApp() {
 
     if (shouldOpenWhatsApp) {
       openWhatsAppForOrder(whatsappWindow, finalOrderCode);
-
-      if (apiResult.ok) {
-        setSuccessMessage("Pedido salvo e enviado no WhatsApp com sucesso.");
-      } else if (hasOrderApi) {
-        setSuccessMessage(
-          backupDownloaded
-            ? "Pedido enviado no WhatsApp. O backend falhou, mas um backup .json foi baixado."
-            : "Pedido enviado no WhatsApp. O backend nao confirmou o salvamento.",
-        );
-      } else {
-        setSuccessMessage("Pedido enviado para o WhatsApp com sucesso.");
-      }
-    } else if (apiResult.ok) {
-      setSuccessMessage(`Pedido salvo com sucesso. Código: ${finalOrderCode}.`);
-    }
-
-    // Fecha janela pré-aberta que não foi usada
-    if (whatsappWindow && !shouldOpenWhatsApp && !whatsappWindow.closed) {
+    } else if (whatsappWindow && !whatsappWindow.closed) {
+      // Fecha janela pré-aberta que não foi usada
       whatsappWindow.close();
     }
 
+    setSubmittedOrder({
+      code: finalOrderCode,
+      whatsappUrl: `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
+        buildWhatsAppMessage(finalOrderCode),
+      )}`,
+      saved: apiResult.ok || !hasOrderApi,
+    });
     setIsSubmitting(false);
   };
 
+  const startNewOrder = () => {
+    setSubmittedOrder(null);
+    setSelectedProductId("");
+    setQtyBySize({});
+    setDesigns({ front: { items: [] }, back: { items: [] } });
+    setStagePreviews({});
+    setProductColor("#ffffff");
+    setCustomer((previous) => ({ ...previous, deadline: "", notes: "" }));
+    setTouched({});
+    setStep("product");
+  };
+
+  const showError = (field: keyof typeof fieldErrors) =>
+    touched[field] && fieldErrors[field] ? fieldErrors[field] : "";
+  const markTouched = (field: string) => setTouched((previous) => ({ ...previous, [field]: true }));
+  // As alças do Transformer não acompanham a escala do canvas: maiores só em telas de toque.
+  const anchorSize = isCoarsePointer ? 18 : 10;
+  const showPrintArea = !isCapturing && (Boolean(selectedId) || sideItems.length === 0);
+  const sideArtworks = Object.values(uploadedArtworks).filter((artwork) => artwork.side === side);
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const hasWorkInProgress =
+    totalQty > 0 || designs.front.items.length > 0 || designs.back.items.length > 0;
+
+  const previewThumbs = (
+    <div className="grid grid-cols-2 gap-2">
+      {sides.map((sideName) => (
+        <figure key={sideName} className="space-y-1">
+          <div className="aspect-square overflow-hidden rounded-lg bg-[#F3ECE3]">
+            {stagePreviews[sideName] ? (
+              <img
+                src={stagePreviews[sideName]}
+                alt={`Prévia ${SIDE_LABEL[sideName].toLowerCase()} do pedido`}
+                className="h-full w-full object-contain"
+              />
+            ) : (
+              <div className="flex h-full items-center justify-center px-2 text-center text-xs text-muted-foreground">
+                Sem prévia
+              </div>
+            )}
+          </div>
+          <figcaption className="text-center text-xs text-muted-foreground">{SIDE_LABEL[sideName]}</figcaption>
+        </figure>
+      ))}
+    </div>
+  );
+
   return (
-    <div className="bg-card rounded-2xl border border-border overflow-hidden" style={{ boxShadow: "var(--shadow-xl)" }}>
-      <div className="bg-muted/40 p-4 border-b border-border">
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-          {STEP_ORDER.map((stepItem, index) => {
-            const isCurrent = stepItem.id === step;
-            const isDone = index < currentStepIndex;
-            const canClick = canOpenStep(stepItem.id);
+    <div
+      ref={wizardRef}
+      className="scroll-mt-28 bg-card rounded-2xl border border-border overflow-clip"
+      style={{ boxShadow: "var(--shadow-xl)" }}
+    >
+      {!submittedOrder && (
+        <nav aria-label="Etapas do pedido" className="border-b border-border px-4 py-4 md:px-8">
+          <ol className="flex items-center">
+            {STEP_ORDER.map((stepItem, index) => {
+              const isCurrent = stepItem.id === step;
+              const isDone = index < currentStepIndex;
+              const canClick = canOpenStep(stepItem.id) && !isCurrent;
 
-            return (
-              <button
-                key={stepItem.id}
-                type="button"
-                className={`rounded-xl px-3 py-2 text-left border transition-colors ${
-                  isCurrent
-                    ? "border-secondary bg-secondary/10"
-                    : isDone
-                      ? "border-secondary/40 bg-secondary/5"
-                      : "border-border bg-background"
-                } ${canClick ? "cursor-pointer" : "cursor-not-allowed opacity-70"}`}
-                onClick={() => canClick && setStep(stepItem.id)}
-                disabled={!canClick}
-              >
-                <div className="flex items-center gap-2 text-xs font-semibold">
-                  <stepItem.icon className="h-4 w-4" />
-                  <span className="truncate">{stepItem.label}</span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+              return (
+                <li key={stepItem.id} className={`flex items-center ${index < STEP_ORDER.length - 1 ? "flex-1" : ""}`}>
+                  <button
+                    type="button"
+                    onClick={() => canClick && setStep(stepItem.id)}
+                    disabled={!canClick && !isCurrent}
+                    aria-current={isCurrent ? "step" : undefined}
+                    className="group flex min-h-11 items-center gap-2 rounded-full pr-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed"
+                  >
+                    <span
+                      className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-sm font-bold tabular-nums transition-colors ${
+                        isCurrent
+                          ? "bg-primary text-primary-foreground"
+                          : isDone
+                            ? "bg-secondary text-secondary-foreground"
+                            : "border border-border bg-background text-muted-foreground"
+                      }`}
+                    >
+                      {isDone ? <Check className="h-4 w-4" aria-hidden /> : index + 1}
+                    </span>
+                    <span
+                      className={`text-sm font-semibold ${
+                        isCurrent ? "text-foreground" : "text-muted-foreground group-enabled:group-hover:text-foreground"
+                      } ${isCurrent ? "" : "hidden sm:inline"}`}
+                    >
+                      <span className="sm:hidden">{stepItem.shortLabel}</span>
+                      <span className="hidden sm:inline">{stepItem.label}</span>
+                    </span>
+                  </button>
+                  {index < STEP_ORDER.length - 1 && (
+                    <span
+                      aria-hidden
+                      className={`mx-2 h-px flex-1 ${index < currentStepIndex ? "bg-secondary" : "bg-border"}`}
+                    />
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </nav>
+      )}
 
-      <div className="p-6 md:p-8 space-y-6">
-        {step === "product" && (
-          <section className="space-y-4">
-            <div>
-              <h3 className="text-xl font-bold text-foreground">Escolha o produto</h3>
-              <p className="text-sm text-muted-foreground">
-                Selecione o item principal para montar o pedido no fluxo novo.
+      <div className="p-5 md:p-8 space-y-6">
+        {submittedOrder && (
+          <section className="mx-auto max-w-2xl space-y-6 text-center animate-in fade-in slide-in-from-bottom-2 duration-500 motion-reduce:animate-none">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#0E7A3E] text-white">
+              <Check className="h-7 w-7" aria-hidden />
+            </div>
+            <div className="space-y-2">
+              <h3 ref={stepHeadingRef} tabIndex={-1} className="text-2xl md:text-3xl font-bold text-foreground outline-none">
+                Pedido enviado!
+              </h3>
+              <p className="text-muted-foreground">
+                Código <strong className="font-bold tabular-nums text-foreground">{submittedOrder.code}</strong>
+                {submittedOrder.saved
+                  ? " — a arte e os detalhes já chegaram na nossa equipe."
+                  : " — os detalhes seguiram pelo WhatsApp. Se a conversa não abriu, use o botão abaixo."}
               </p>
             </div>
 
-            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            {Object.keys(stagePreviews).length > 0 && <div className="mx-auto max-w-sm">{previewThumbs}</div>}
+
+            <ol className="grid gap-3 text-left sm:grid-cols-3" aria-label="Próximos passos">
+              {[
+                { title: "Prova digital", text: "Enviamos o mockup da sua arte no WhatsApp, sem custo." },
+                { title: "Aprovação", text: "Você confirma arte, tamanhos e valor final com o frete." },
+                { title: "Produção", text: `Fabricamos no Rio, ${LEAD_TIME_COPY}.` },
+              ].map((item, index) => (
+                <li key={item.title} className="rounded-xl bg-muted/50 p-4">
+                  <p className="text-sm font-bold text-foreground">
+                    <span className="tabular-nums text-secondary">{index + 1}.</span> {item.title}
+                  </p>
+                  <p className="mt-1 text-sm text-muted-foreground">{item.text}</p>
+                </li>
+              ))}
+            </ol>
+
+            <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-center">
+              <Button type="button" variant="outline" onClick={startNewOrder} className="min-h-11 gap-2">
+                <RotateCcw className="h-4 w-4" aria-hidden />
+                Fazer outro pedido
+              </Button>
+              <Button asChild variant="whatsapp" className="min-h-11 gap-2">
+                <a
+                  href={submittedOrder.whatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => selectedProduct && trackWhatsAppClick(selectedProduct.name, "Personalize", "order-reopen")}
+                >
+                  <MessageCircle className="h-4 w-4" aria-hidden />
+                  Abrir a conversa no WhatsApp
+                </a>
+              </Button>
+            </div>
+          </section>
+        )}
+
+        {!submittedOrder && step === "product" && (
+          <section className="space-y-5">
+            <div>
+              <h3 ref={stepHeadingRef} tabIndex={-1} className="text-xl md:text-2xl font-bold text-foreground outline-none">
+                Qual peça vamos personalizar?
+              </h3>
+              <p className="text-sm text-muted-foreground">
+                Preços de referência por peça. O valor final vem na prova digital, com o frete.
+              </p>
+              {selectedProduct && hasWorkInProgress && (
+                <p className="mt-2 flex items-start gap-2 text-sm text-foreground">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-secondary" aria-hidden />
+                  Trocar de peça recomeça as quantidades e a arte.
+                </p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
               {PRODUCTS.map((product) => {
                 const selected = selectedProductId === product.id;
                 return (
                   <button
                     key={product.id}
                     type="button"
+                    aria-pressed={selected}
                     onClick={() => {
+                      if (selected) {
+                        setStep("details");
+                        return;
+                      }
                       setSelectedProductId(product.id);
                       setStep("details");
                       if (isProductCategory(product.id)) {
                         trackViewItem(product.id);
                       }
                     }}
-                    className={`rounded-xl border p-3 text-left transition-all ${
-                      selected
-                        ? "border-secondary bg-secondary/10 ring-2 ring-secondary/20"
-                        : "border-border hover:border-secondary/40"
+                    className={`group flex h-full flex-col rounded-xl border-2 bg-background p-2 text-left transition-[border-color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                      selected ? "border-secondary shadow-md" : "border-transparent hover:border-border"
                     }`}
                   >
-                    <div className="aspect-square rounded-lg overflow-hidden bg-muted mb-2">
+                    <div className="aspect-square w-full overflow-hidden rounded-lg bg-white">
                       <img
                         src={getProductImage(product.catalogImageId)}
-                        alt={product.name}
-                        className="w-full h-full object-cover"
+                        alt=""
+                        className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04] motion-reduce:transition-none"
                         loading="lazy"
                       />
                     </div>
-                    <div className="space-y-1">
-                      <p className="text-sm font-semibold text-foreground">{product.name}</p>
+                    <div className="flex flex-1 flex-col gap-0.5 px-1 pt-3 pb-1">
+                      <p className="font-semibold text-foreground">{product.name}</p>
                       <p className="text-xs text-muted-foreground">{product.subtitle}</p>
-                      <p className="text-sm font-bold text-secondary">{money(product.unitPrice)}</p>
+                      <p className="mt-auto pt-2 text-sm text-foreground">
+                        <span className="text-muted-foreground">a partir de </span>
+                        <strong className="tabular-nums">{money(product.unitPrice)}</strong>
+                      </p>
                     </div>
                   </button>
                 );
@@ -1460,281 +1784,123 @@ export function PersonalizeApp() {
           </section>
         )}
 
-        {step === "details" && selectedProduct && (
-          <section className="space-y-4">
+        {!submittedOrder && step === "details" && selectedProduct && (
+          <section className="space-y-5">
             <div>
-              <h3 className="text-xl font-bold text-foreground">Detalhes do pedido</h3>
+              <h3 ref={stepHeadingRef} tabIndex={-1} className="text-xl md:text-2xl font-bold text-foreground outline-none">
+                Quantas peças de {selectedProduct.name.toLowerCase()}?
+              </h3>
               <p className="text-sm text-muted-foreground">
-                Quantidades por tamanho com padrao em zero e total calculado automaticamente.
+                Digite a quantidade de cada tamanho. Sem pedido mínimo.
               </p>
             </div>
 
-            <div className="grid lg:grid-cols-[1.2fr_0.8fr] gap-4">
-              <div className="rounded-xl border border-border bg-background/80 p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <p className="font-semibold text-foreground">{selectedProduct.name}</p>
-                  <p className="text-sm text-muted-foreground">Unitario: {money(unitPrice)}</p>
-                </div>
-
-                <div className="space-y-2">
-                  {selectedProduct.sizes.map((size) => (
-                    <div
-                      key={size}
-                      className="flex items-center justify-between rounded-lg border border-border p-2.5"
-                    >
-                      <span className="font-semibold text-sm">{size}</span>
-                      <div className="flex items-center gap-2">
+            <div className="grid lg:grid-cols-[1.2fr_0.8fr] gap-6">
+              <ul className="divide-y divide-border rounded-xl border border-border">
+                {selectedProduct.sizes.map((size) => {
+                  const value = qtyBySize[size] ?? 0;
+                  const sizeName = size === "UN" ? "Tamanho único" : `Tamanho ${size}`;
+                  return (
+                    <li key={size} className="flex items-center justify-between gap-3 px-4 py-3">
+                      <label htmlFor={`qty-${size}`} className="font-semibold text-foreground">
+                        {size === "UN" ? "Tamanho único" : size}
+                      </label>
+                      <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          className="h-8 w-8 rounded-md border border-border bg-muted text-sm font-semibold"
+                          aria-label={`Diminuir ${sizeName}`}
+                          className="flex h-11 w-11 items-center justify-center rounded-lg text-foreground hover:bg-muted disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           onClick={() => changeQty(size, -1)}
-                          disabled={(qtyBySize[size] ?? 0) === 0}
+                          disabled={value === 0}
                         >
-                          -
+                          <Minus className="h-4 w-4" aria-hidden />
                         </button>
-                        <span className="w-6 text-center text-sm font-bold">{qtyBySize[size] ?? 0}</span>
+                        <input
+                          id={`qty-${size}`}
+                          type="text"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          autoComplete="off"
+                          value={value === 0 ? "" : String(value)}
+                          placeholder="0"
+                          onChange={(event) => setQty(size, event.target.value)}
+                          onFocus={(event) => event.target.select()}
+                          className="h-11 w-20 rounded-lg border border-border bg-background text-center text-base font-bold tabular-nums text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        />
                         <button
                           type="button"
-                          className="h-8 w-8 rounded-md border border-border bg-muted text-sm font-semibold"
+                          aria-label={`Aumentar ${sizeName}`}
+                          className="flex h-11 w-11 items-center justify-center rounded-lg text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           onClick={() => changeQty(size, 1)}
                         >
-                          +
+                          <Plus className="h-4 w-4" aria-hidden />
                         </button>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
+                    </li>
+                  );
+                })}
+              </ul>
 
-              <aside className="rounded-xl border border-border bg-muted/40 p-4 space-y-2">
-                <h4 className="font-semibold text-foreground">Resumo rapido</h4>
+              <aside className="space-y-3 rounded-xl bg-muted/50 p-5 lg:self-start" aria-live="polite">
                 <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Produto</span>
-                  <span className="font-semibold">{selectedProduct.name}</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Quantidade total</span>
-                  <span className="font-semibold">{totalQty}</span>
+                  <span className="text-muted-foreground">Peças</span>
+                  <span className="font-semibold tabular-nums text-foreground">{totalQty}</span>
                 </div>
                 <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Preco unitario</span>
-                  <span className="font-semibold">{money(unitPrice)}</span>
+                  <span className="text-muted-foreground">Preço de referência</span>
+                  <span className="font-semibold tabular-nums text-foreground">{money(unitPrice)} / peça</span>
                 </div>
-                <div className="pt-2 border-t border-border flex justify-between">
-                  <span className="font-semibold">Total</span>
-                  <span className="text-secondary font-bold">{money(totalPrice)}</span>
+                <div className="flex items-baseline justify-between border-t border-border pt-3">
+                  <span className="font-semibold text-foreground">Total estimado</span>
+                  <span className="text-xl font-bold tabular-nums text-foreground">{money(totalPrice)}</span>
                 </div>
+                <p className="text-xs text-muted-foreground">Sem frete. Valor final confirmado na prova digital.</p>
               </aside>
             </div>
           </section>
         )}
 
-        {step === "customize" && selectedProduct && (
-          <section className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
-              <div className="min-w-0">
-                <h3 className="text-xl font-bold text-foreground">Personalizar</h3>
-                <p className="text-sm text-muted-foreground">
-                  Agora ajuste cor, logo, texto e posicao da estampa antes de ir para seus dados.
-                </p>
-              </div>
-              <Button
-                variant="cta"
-                onClick={goNext}
-                disabled={isSubmitting || !canProceedFromStep(step)}
-                className="gap-2 flex-shrink-0 w-full sm:w-auto"
-              >
-                Próximo
-                <ChevronRight className="h-4 w-4" />
-              </Button>
+        {!submittedOrder && step === "customize" && selectedProduct && (
+          <section className="space-y-5">
+            <div>
+              <h3 ref={stepHeadingRef} tabIndex={-1} className="text-xl md:text-2xl font-bold text-foreground outline-none">
+                Monte a arte
+              </h3>
+              <p className="text-sm text-muted-foreground">
+                Envie seu logo, escreva um texto e posicione na peça. Nossa equipe revisa tudo antes de produzir.
+              </p>
             </div>
 
-            <div className="grid xl:grid-cols-[330px_1fr] gap-4">
-              <aside className="rounded-xl border border-border bg-background/80 p-4 space-y-3">
-                {sides.length > 1 ? (
-                  <div className="grid grid-cols-2 gap-2">
+            <div className="grid xl:grid-cols-[340px_1fr] gap-6">
+              <div className="order-first xl:order-last min-w-0 space-y-3">
+                {sides.length > 1 && (
+                  <div role="group" aria-label="Lado da peça" className="inline-flex rounded-full bg-muted p-1">
                     {sides.map((sideName) => (
-                      <Button
+                      <button
                         key={sideName}
                         type="button"
-                        variant={side === sideName ? "secondary" : "outline"}
+                        aria-pressed={side === sideName}
                         onClick={() => {
                           setSelectedId(null);
                           setSide(sideName);
                         }}
+                        className={`min-h-10 rounded-full px-5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                          side === sideName ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+                        }`}
                       >
                         {SIDE_LABEL[sideName]}
-                      </Button>
+                        {designs[sideName].items.length > 0 && (
+                          <span className="ml-1.5 tabular-nums text-secondary">· {designs[sideName].items.length}</span>
+                        )}
+                      </button>
                     ))}
-                  </div>
-                ) : (
-                  <div className="rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
-                    Produto com estampa em lado unico (frente).
                   </div>
                 )}
 
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-muted-foreground">Local da estampa</label>
-                  <select
-                    value={printKey}
-                    onChange={(event) =>
-                      setPrintProfile((previous) => ({ ...previous, [side]: event.target.value }))
-                    }
-                    className="w-full h-10 rounded-lg border border-border bg-background px-3 text-sm"
-                  >
-                    {Object.entries(printOptions).map(([key, option]) => (
-                      <option key={key} value={key}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-2">
-                  <label className="text-xs font-semibold text-muted-foreground">Cor do produto</label>
-                  <div className="grid grid-cols-6 gap-2">
-                    {STOCK_COLORS.map((c) => {
-                      const active = productColor.toLowerCase() === c.hex.toLowerCase();
-                      return (
-                        <button
-                          key={c.id}
-                          type="button"
-                          onClick={() => setProductColor(c.hex)}
-                          title={c.name}
-                          aria-label={c.name}
-                          className={`h-9 w-full rounded-md border-2 transition-all ${
-                            active ? "border-secondary ring-2 ring-secondary/30 scale-105" : "border-border hover:border-muted-foreground"
-                          }`}
-                          style={{ backgroundColor: c.hex }}
-                        />
-                      );
-                    })}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <label className="flex-1 flex items-center gap-2 h-9 rounded-md border border-dashed border-border px-2 text-xs cursor-pointer hover:bg-muted/40">
-                      <span
-                        className="h-5 w-5 rounded border border-border flex-shrink-0"
-                        style={{ backgroundColor: productColor }}
-                      />
-                      <span className="truncate">
-                        {STOCK_COLORS.some((c) => c.hex.toLowerCase() === productColor.toLowerCase())
-                          ? "Outra cor (personalizada)"
-                          : `Cor personalizada • ${productColor.toUpperCase()}`}
-                      </span>
-                      <input
-                        type="color"
-                        value={productColor}
-                        onChange={(event) => setProductColor(event.target.value)}
-                        className="sr-only"
-                      />
-                    </label>
-                  </div>
-                  {!STOCK_COLORS.some((c) => c.hex.toLowerCase() === productColor.toLowerCase()) && (
-                    <p className="text-[11px] leading-snug rounded-md bg-brand-yellow/15 border border-brand-yellow/40 text-foreground px-2 py-1.5">
-                      Cores fora da paleta de pronta-entrega exigem pedido mínimo de {CUSTOM_COLOR_MIN_QTY} peças (tingimento sob medida).
-                    </p>
-                  )}
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-muted-foreground">Upload de logo/arte</label>
-                  <input
-                    type="file"
-                    accept="image/*,.svg"
-                    onChange={onUpload}
-                    className="w-full text-sm file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2 file:text-secondary-foreground"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <Button type="button" variant="outline" onClick={addText}>
-                    Adicionar texto
-                  </Button>
-                  <Button type="button" variant="outline" onClick={removeSelected} disabled={!selectedId}>
-                    Remover item
-                  </Button>
-                </div>
-
-                {selectedText && (
-                  <div className="rounded-lg border border-border p-3 space-y-2">
-                    <p className="text-xs font-semibold text-muted-foreground">Texto selecionado</p>
-
-                    <input
-                      value={selectedText.text}
-                      onChange={(event) => updateItem(selectedText.id, { text: event.target.value })}
-                      className="w-full h-9 rounded-md border border-border bg-background px-3 text-sm"
-                    />
-
-                    <div className="space-y-1">
-                      <label className="text-xs text-muted-foreground">Fonte</label>
-                      <select
-                        value={selectedText.fontFamily}
-                        onChange={(event) =>
-                          updateItem(selectedText.id, {
-                            fontFamily: event.target.value,
-                          })
-                        }
-                        className="w-full h-9 rounded-md border border-border bg-background px-2 text-sm"
-                      >
-                        {FONT_OPTIONS.map((fontName) => (
-                          <option key={fontName} value={fontName}>
-                            {fontName}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <input
-                        type="color"
-                        value={selectedText.fill}
-                        onChange={(event) => updateItem(selectedText.id, { fill: event.target.value })}
-                        className="w-full h-9 rounded-md border border-border bg-background p-1"
-                      />
-                      <select
-                        value={selectedText.align}
-                        onChange={(event) =>
-                          updateItem(selectedText.id, {
-                            align: event.target.value as "left" | "center" | "right",
-                          })
-                        }
-                        className="w-full h-9 rounded-md border border-border bg-background px-2 text-sm"
-                      >
-                        <option value="left">Esquerda</option>
-                        <option value="center">Centro</option>
-                        <option value="right">Direita</option>
-                      </select>
-                    </div>
-
-                    <div className="space-y-1">
-                      <p className="text-xs text-muted-foreground">Tamanho: {selectedText.fontSize}px</p>
-                      <input
-                        type="range"
-                        min={12}
-                        max={120}
-                        value={selectedText.fontSize}
-                        onChange={(event) =>
-                          updateItem(selectedText.id, { fontSize: Number(event.target.value) })
-                        }
-                        className="w-full"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {editorError && <p className="text-xs font-medium text-destructive">{editorError}</p>}
-                <p className="text-xs text-muted-foreground">
-                  Mockup ajustado por produto. Alguns itens usam o mesmo visual na frente e costas.
-                </p>
-              </aside>
-
-              <div className="rounded-xl border border-border bg-muted/30 p-4 space-y-3 min-w-0">
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="rounded-full border border-border px-3 py-1 bg-background">{selectedProduct.name}</span>
-                  <span className="rounded-full border border-border px-3 py-1 bg-background">Vista: {SIDE_LABEL[side]}</span>
-                </div>
-
-                <div ref={stageContainerRef} className="rounded-xl border border-border bg-background overflow-hidden">
+                <div
+                  ref={stageContainerRef}
+                  className="mx-auto w-full max-w-[min(100%,calc(100svh-260px))] overflow-hidden rounded-2xl bg-[#F3ECE3] touch-none"
+                >
                   <Stage
                     width={CANVAS_W * stageScale}
                     height={CANVAS_H * stageScale}
@@ -1745,9 +1911,13 @@ export function PersonalizeApp() {
                       const clickedOnEmpty = event.target === event.target.getStage();
                       if (clickedOnEmpty) setSelectedId(null);
                     }}
+                    onTouchStart={(event) => {
+                      const clickedOnEmpty = event.target === event.target.getStage();
+                      if (clickedOnEmpty) setSelectedId(null);
+                    }}
                   >
                     <Layer>
-                      <Rect x={0} y={0} width={CANVAS_W} height={CANVAS_H} fill="#E2E8F0" />
+                      <Rect x={0} y={0} width={CANVAS_W} height={CANVAS_H} fill="#F3ECE3" />
 
                       {shirtMasked && tintMasked && (() => {
                         const targetWidth = CANVAS_W * 0.78;
@@ -1768,6 +1938,10 @@ export function PersonalizeApp() {
                               width={width}
                               height={height}
                               listening={false}
+                              shadowColor="#5b4a3a"
+                              shadowBlur={40}
+                              shadowOffsetY={18}
+                              shadowOpacity={0.18}
                             />
                             <KonvaImage
                               image={tintMasked}
@@ -1783,15 +1957,18 @@ export function PersonalizeApp() {
                         );
                       })()}
 
-                      <Rect
-                        x={printArea.x}
-                        y={printArea.y}
-                        width={printArea.w}
-                        height={printArea.h}
-                        stroke="rgba(15,23,42,0.55)"
-                        dash={[8, 6]}
-                        fill="rgba(255,255,255,0.08)"
-                      />
+                      {showPrintArea && (
+                        <Rect
+                          x={printArea.x}
+                          y={printArea.y}
+                          width={printArea.w}
+                          height={printArea.h}
+                          stroke={isDarkColor(productColor) ? "rgba(255,255,255,0.6)" : "rgba(15,23,42,0.5)"}
+                          strokeWidth={2}
+                          dash={[10, 8]}
+                          listening={false}
+                        />
+                      )}
                     </Layer>
 
                     <Layer>
@@ -1863,7 +2040,11 @@ export function PersonalizeApp() {
                         ref={trRef}
                         rotateEnabled
                         keepRatio={false}
-                        anchorSize={10}
+                        anchorSize={anchorSize}
+                        anchorCornerRadius={anchorSize}
+                        anchorStroke="#217BAE"
+                        borderStroke="#217BAE"
+                        rotateAnchorOffset={anchorSize * 2.5}
                         enabledAnchors={[
                           "top-left",
                           "top-right",
@@ -1883,129 +2064,425 @@ export function PersonalizeApp() {
                   </Stage>
                 </div>
 
-                <p className="text-xs text-muted-foreground">
-                  Clique no item para mover, redimensionar e rotacionar.
+                <p className="text-center text-xs text-muted-foreground">
+                  {sideItems.length === 0
+                    ? `A área tracejada é onde a estampa cabe (${printOptions[printKey].label.toLowerCase()}).`
+                    : "Toque ou clique na arte para mover, girar e redimensionar."}
                 </p>
+              </div>
+
+              <div className="space-y-6">
+                <div className="space-y-2">
+                  <h4 className="text-sm font-semibold text-foreground">Cor da peça</h4>
+                  <div className="flex flex-wrap gap-2" role="group" aria-label="Cor da peça">
+                    {STOCK_COLORS.map((c) => {
+                      const active = productColor.toLowerCase() === c.hex.toLowerCase();
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => setProductColor(c.hex)}
+                          title={c.name}
+                          aria-label={c.name}
+                          aria-pressed={active}
+                          className={`h-10 w-10 rounded-full border border-black/10 transition-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
+                            active ? "ring-2 ring-secondary ring-offset-2 ring-offset-card" : ""
+                          }`}
+                          style={{ backgroundColor: c.hex }}
+                        />
+                      );
+                    })}
+                    <label
+                      title="Outra cor"
+                      className={`relative flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-dashed border-muted-foreground/60 focus-within:ring-2 focus-within:ring-ring ${
+                        STOCK_COLORS.some((c) => c.hex.toLowerCase() === productColor.toLowerCase())
+                          ? ""
+                          : "ring-2 ring-secondary ring-offset-2 ring-offset-card"
+                      }`}
+                      style={
+                        STOCK_COLORS.some((c) => c.hex.toLowerCase() === productColor.toLowerCase())
+                          ? undefined
+                          : { backgroundColor: productColor }
+                      }
+                    >
+                      <Plus className="h-4 w-4 text-muted-foreground" aria-hidden />
+                      <span className="sr-only">Outra cor</span>
+                      <input
+                        type="color"
+                        value={productColor}
+                        onChange={(event) => setProductColor(event.target.value)}
+                        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                      />
+                    </label>
+                  </div>
+                  <p className="text-sm text-foreground">{colorLabel(productColor)}</p>
+                  {!STOCK_COLORS.some((c) => c.hex.toLowerCase() === productColor.toLowerCase()) && (
+                    <p className="rounded-lg bg-brand-yellow/20 px-3 py-2 text-xs leading-snug text-foreground">
+                      Cores fora da pronta-entrega exigem pedido mínimo de {CUSTOM_COLOR_MIN_QTY} peças (tingimento sob medida).
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <h4 className="text-sm font-semibold text-foreground">
+                    Arte — {SIDE_LABEL[side].toLowerCase()}
+                  </h4>
+                  <label
+                    onDragOver={(event) => {
+                      event.preventDefault();
+                      setIsDraggingFile(true);
+                    }}
+                    onDragLeave={() => setIsDraggingFile(false)}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      setIsDraggingFile(false);
+                      const file = event.dataTransfer.files?.[0];
+                      if (file) void addArtworkFile(file);
+                    }}
+                    className={`flex cursor-pointer flex-col items-center gap-1 rounded-xl border-2 border-dashed px-4 py-5 text-center transition-colors focus-within:ring-2 focus-within:ring-ring ${
+                      isDraggingFile ? "border-secondary bg-secondary/10" : "border-border hover:border-secondary/60 hover:bg-muted/40"
+                    }`}
+                  >
+                    <ImagePlus className="h-6 w-6 text-secondary" aria-hidden />
+                    <span className="text-sm font-semibold text-foreground">Enviar logo ou imagem</span>
+                    <span className="text-xs text-muted-foreground">PNG sem fundo, SVG ou JPG · arraste ou clique</span>
+                    <input
+                      type="file"
+                      accept="image/*,.svg"
+                      onChange={onUpload}
+                      className="sr-only"
+                      aria-label="Enviar logo ou imagem"
+                    />
+                  </label>
+
+                  {sideArtworks.length > 0 && (
+                    <ul className="space-y-1">
+                      {sideArtworks.map((artwork) => (
+                        <li key={artwork.id} className="flex items-center gap-3 rounded-lg px-1 py-1">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedId(artwork.id)}
+                            className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <img src={artwork.objectUrl} alt="" className="h-10 w-10 flex-shrink-0 rounded-md bg-[#F3ECE3] object-contain" />
+                            <span className="truncate text-sm text-foreground">{artwork.name}</span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Remover ${artwork.name}`}
+                            onClick={() => removeSelectedById(artwork.id)}
+                            className="flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <Trash2 className="h-4 w-4" aria-hidden />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  {artworkWarning && (
+                    <p role="status" className="flex items-start gap-2 rounded-lg bg-brand-yellow/20 px-3 py-2 text-xs leading-snug text-foreground">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" aria-hidden />
+                      {artworkWarning}
+                    </p>
+                  )}
+                  {editorError && (
+                    <p role="alert" className="text-sm font-medium text-destructive">{editorError}</p>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <h4 className="text-sm font-semibold text-foreground">Texto</h4>
+                  <div className="flex gap-2">
+                    <Button type="button" variant="outline" onClick={addText} className="min-h-11 flex-1 gap-2">
+                      <Type className="h-4 w-4" aria-hidden />
+                      Adicionar texto
+                    </Button>
+                    {selectedId && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={removeSelected}
+                        className="min-h-11 gap-2 text-destructive hover:text-destructive"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden />
+                        Remover
+                      </Button>
+                    )}
+                  </div>
+
+                  {selectedText && (
+                    <div className="space-y-3 rounded-xl bg-muted/50 p-3">
+                      <div className="space-y-1">
+                        <label htmlFor="text-content" className="block text-xs font-medium text-muted-foreground">Texto</label>
+                        <input
+                          id="text-content"
+                          value={selectedText.text}
+                          onChange={(event) => updateItem(selectedText.id, { text: event.target.value })}
+                          className="w-full h-11 rounded-lg border border-border bg-background px-3 text-base md:text-sm"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-[1fr_auto] gap-2">
+                        <div className="space-y-1">
+                          <label htmlFor="text-font" className="block text-xs font-medium text-muted-foreground">Fonte</label>
+                          <select
+                            id="text-font"
+                            value={selectedText.fontFamily}
+                            onChange={(event) => updateItem(selectedText.id, { fontFamily: event.target.value })}
+                            className="w-full h-11 rounded-lg border border-border bg-background px-2 text-base md:text-sm"
+                            style={{ fontFamily: selectedText.fontFamily }}
+                          >
+                            {FONT_OPTIONS.map((fontName) => (
+                              <option key={fontName} value={fontName} style={{ fontFamily: fontName }}>
+                                {fontName}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="space-y-1">
+                          <label htmlFor="text-color" className="block text-xs font-medium text-muted-foreground">Cor</label>
+                          <input
+                            id="text-color"
+                            type="color"
+                            value={selectedText.fill}
+                            onChange={(event) => updateItem(selectedText.id, { fill: event.target.value })}
+                            className="h-11 w-14 rounded-lg border border-border bg-background p-1"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1 rounded-lg bg-background p-1" role="group" aria-label="Alinhamento">
+                        {([
+                          ["left", "Esquerda"],
+                          ["center", "Centro"],
+                          ["right", "Direita"],
+                        ] as const).map(([value, label]) => (
+                          <button
+                            key={value}
+                            type="button"
+                            aria-pressed={selectedText.align === value}
+                            onClick={() => updateItem(selectedText.id, { align: value })}
+                            className={`min-h-9 rounded-md text-xs font-semibold ${
+                              selectedText.align === value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="space-y-1">
+                        <label htmlFor="text-size" className="block text-xs font-medium text-muted-foreground">
+                          Tamanho: <span className="tabular-nums">{Math.round(selectedText.fontSize)}</span>
+                        </label>
+                        <input
+                          id="text-size"
+                          type="range"
+                          min={12}
+                          max={120}
+                          value={selectedText.fontSize}
+                          onChange={(event) => updateItem(selectedText.id, { fontSize: Number(event.target.value) })}
+                          className="w-full accent-[#217BAE]"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <label htmlFor="print-location" className="text-sm font-semibold text-foreground">
+                    Local da estampa — {SIDE_LABEL[side].toLowerCase()}
+                  </label>
+                  <select
+                    id="print-location"
+                    value={printKey}
+                    onChange={(event) =>
+                      setPrintProfile((previous) => ({ ...previous, [side]: event.target.value }))
+                    }
+                    className="w-full h-11 rounded-lg border border-border bg-background px-3 text-base md:text-sm"
+                  >
+                    {Object.entries(printOptions).map(([key, option]) => (
+                      <option key={key} value={key}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </div>
           </section>
         )}
 
-        {step === "contact" && selectedProduct && (
-          <section className="space-y-4">
+        {!submittedOrder && step === "contact" && selectedProduct && (
+          <section className="space-y-5">
             <div>
-              <h3 className="text-xl font-bold text-foreground">Seus dados</h3>
+              <h3 ref={stepHeadingRef} tabIndex={-1} className="text-xl md:text-2xl font-bold text-foreground outline-none">
+                Para quem enviamos a prova digital?
+              </h3>
               <p className="text-sm text-muted-foreground">
-                Última etapa: preencha seus dados para finalizarmos o pedido e entrarmos em contato.
+                Última etapa. Ao enviar, o WhatsApp abre com o pedido preenchido e respondemos com o mockup e o valor final.
               </p>
             </div>
 
-            <div className="grid lg:grid-cols-[1.1fr_0.9fr] gap-4">
-              <div className="rounded-xl border border-border bg-background/80 p-4">
-                <div className="grid md:grid-cols-2 gap-3">
-                  <label className="text-sm text-muted-foreground">
-                    Nome completo
-                    <input
-                      value={customer.name}
-                      onChange={(event) =>
-                        setCustomer((previous) => ({ ...previous, name: event.target.value }))
-                      }
-                      placeholder="Digite seu nome"
-                      className="mt-1 w-full h-10 rounded-lg border border-border bg-background px-3 text-sm"
-                    />
-                  </label>
+            <div className="grid lg:grid-cols-[1.15fr_0.85fr] gap-6">
+              <form
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void handleSubmitOrder();
+                }}
+                className="grid content-start gap-4 md:grid-cols-2"
+              >
+                <Field id="customer-name" label="Nome" required error={showError("name")}>
+                  <input
+                    id="customer-name"
+                    autoComplete="name"
+                    value={customer.name}
+                    onChange={(event) => setCustomer((previous) => ({ ...previous, name: event.target.value }))}
+                    onBlur={() => markTouched("name")}
+                    aria-invalid={Boolean(showError("name"))}
+                    aria-describedby={showError("name") ? "customer-name-error" : undefined}
+                    className={inputClass(Boolean(showError("name")))}
+                  />
+                </Field>
 
-                  <label className="text-sm text-muted-foreground">
-                    WhatsApp
-                    <input
-                      value={customer.whatsapp}
-                      onChange={(event) =>
-                        setCustomer((previous) => ({ ...previous, whatsapp: event.target.value }))
-                      }
-                      placeholder="(00) 00000-0000"
-                      className="mt-1 w-full h-10 rounded-lg border border-border bg-background px-3 text-sm"
-                    />
-                  </label>
+                <Field id="customer-company" label="Empresa ou escola (opcional)">
+                  <input
+                    id="customer-company"
+                    autoComplete="organization"
+                    value={customer.company}
+                    onChange={(event) => setCustomer((previous) => ({ ...previous, company: event.target.value }))}
+                    className={inputClass(false)}
+                  />
+                </Field>
 
-                  <label className="text-sm text-muted-foreground">
-                    Email
-                    <input
-                      value={customer.email}
-                      onChange={(event) =>
-                        setCustomer((previous) => ({ ...previous, email: event.target.value }))
-                      }
-                      placeholder="voce@empresa.com"
-                      className="mt-1 w-full h-10 rounded-lg border border-border bg-background px-3 text-sm"
-                    />
-                  </label>
+                <Field id="customer-whatsapp" label="WhatsApp" required error={showError("whatsapp")}>
+                  <input
+                    id="customer-whatsapp"
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="tel-national"
+                    value={customer.whatsapp}
+                    onChange={(event) =>
+                      setCustomer((previous) => ({ ...previous, whatsapp: formatPhone(event.target.value) }))
+                    }
+                    onBlur={() => markTouched("whatsapp")}
+                    placeholder="(21) 99999-9999"
+                    aria-invalid={Boolean(showError("whatsapp"))}
+                    aria-describedby={showError("whatsapp") ? "customer-whatsapp-error" : undefined}
+                    className={inputClass(Boolean(showError("whatsapp")))}
+                  />
+                </Field>
 
-                  <label className="text-sm text-muted-foreground">
-                    Cidade
-                    <input
-                      value={customer.city}
-                      onChange={(event) =>
-                        setCustomer((previous) => ({ ...previous, city: event.target.value }))
-                      }
-                      placeholder="Cidade e UF"
-                      className="mt-1 w-full h-10 rounded-lg border border-border bg-background px-3 text-sm"
-                    />
-                  </label>
+                <Field id="customer-email" label="Email (opcional)" error={showError("email")}>
+                  <input
+                    id="customer-email"
+                    type="email"
+                    inputMode="email"
+                    autoComplete="email"
+                    value={customer.email}
+                    onChange={(event) => setCustomer((previous) => ({ ...previous, email: event.target.value }))}
+                    onBlur={() => markTouched("email")}
+                    aria-invalid={Boolean(showError("email"))}
+                    aria-describedby={showError("email") ? "customer-email-error" : undefined}
+                    className={inputClass(Boolean(showError("email")))}
+                  />
+                </Field>
 
-                  <label className="text-sm text-muted-foreground md:col-span-2">
-                    Observacoes
+                <Field id="customer-city" label="Cidade (opcional)" hint="Ajuda a calcular o frete">
+                  <input
+                    id="customer-city"
+                    autoComplete="address-level2"
+                    value={customer.city}
+                    onChange={(event) => setCustomer((previous) => ({ ...previous, city: event.target.value }))}
+                    placeholder="Rio de Janeiro, RJ"
+                    className={inputClass(false)}
+                  />
+                </Field>
+
+                <Field id="customer-deadline" label="Precisa receber até (opcional)" hint={`Produção ${LEAD_TIME_COPY}`}>
+                  <input
+                    id="customer-deadline"
+                    type="date"
+                    min={todayIso}
+                    value={customer.deadline}
+                    onChange={(event) => setCustomer((previous) => ({ ...previous, deadline: event.target.value }))}
+                    className={inputClass(false)}
+                  />
+                </Field>
+
+                <div className="md:col-span-2">
+                  <Field id="customer-notes" label="Observações (opcional)" hint="Técnica preferida, referências, nomes e números nas costas">
                     <textarea
-                      rows={4}
+                      id="customer-notes"
+                      rows={3}
                       value={customer.notes}
-                      onChange={(event) =>
-                        setCustomer((previous) => ({ ...previous, notes: event.target.value }))
-                      }
-                      placeholder="Prazo, referencia de arte, detalhes extras"
-                      className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                      onChange={(event) => setCustomer((previous) => ({ ...previous, notes: event.target.value }))}
+                      className={`${inputClass(false)} h-auto py-2`}
                     />
-                  </label>
+                  </Field>
                 </div>
 
-                {backendMessage && <p className="mt-3 text-sm font-semibold text-secondary">{backendMessage}</p>}
-                {formError && <p className="mt-3 text-sm font-semibold text-destructive">{formError}</p>}
-                {successMessage && <p className="mt-3 text-sm font-semibold text-green-700">{successMessage}</p>}
-              </div>
+                {formError && (
+                  <p role="alert" className="md:col-span-2 text-sm font-semibold text-destructive">{formError}</p>
+                )}
+                <button type="submit" className="sr-only" tabIndex={-1}>Enviar</button>
+              </form>
 
-              <aside className="rounded-xl border border-border bg-muted/40 p-4 space-y-2">
-                <h4 className="font-semibold text-foreground">Resumo final</h4>
-                <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Produto</span>
-                  <span className="font-semibold">{selectedProduct.name}</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Quantidade total</span>
-                  <span className="font-semibold">{totalQty}</span>
+              <aside className="space-y-4 rounded-xl bg-muted/50 p-5 lg:self-start" aria-label="Resumo do pedido">
+                <div className="flex items-center justify-between">
+                  <h4 className="font-semibold text-foreground">Seu pedido</h4>
+                  <button
+                    type="button"
+                    onClick={() => setStep("customize")}
+                    className="min-h-9 rounded-md px-2 text-sm font-semibold text-secondary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    Editar arte
+                  </button>
                 </div>
 
-                <div className="pt-1 border-t border-border">
-                  {filledSizes.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">Nenhum tamanho selecionado.</p>
-                  ) : (
-                    <div className="space-y-1">
-                      {filledSizes.map((item) => (
-                        <div key={item.size} className="flex justify-between text-xs">
-                          <span className="text-muted-foreground">{item.size}</span>
-                          <span className="font-semibold">{item.value}</span>
-                        </div>
-                      ))}
+                {previewThumbs}
+
+                <dl className="space-y-2 text-sm">
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted-foreground">Peça</dt>
+                    <dd className="font-semibold text-foreground">{selectedProduct.name}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted-foreground">Cor</dt>
+                    <dd className="flex items-center gap-2 font-semibold text-foreground">
+                      <span className="h-3.5 w-3.5 rounded-full border border-black/10" style={{ backgroundColor: productColor }} aria-hidden />
+                      {colorLabel(productColor)}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted-foreground">Tamanhos</dt>
+                    <dd className="text-right font-semibold tabular-nums text-foreground">
+                      {filledSizes.map((item) => `${item.size === "UN" ? "Único" : item.size} ×${item.value}`).join(" · ")}
+                    </dd>
+                  </div>
+                  {sides.map((sideName) => (
+                    <div key={sideName} className="flex justify-between gap-3">
+                      <dt className="text-muted-foreground">{SIDE_LABEL[sideName]}</dt>
+                      <dd className="text-right font-semibold text-foreground">
+                        {designs[sideName].items.length > 0 ? resolvePrintProfileBySide(sideName).label : "Sem estampa"}
+                      </dd>
                     </div>
-                  )}
-                </div>
+                  ))}
+                </dl>
 
-                <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Preço a partir de</span>
-                  <span className="font-semibold">{money(unitPrice)}</span>
+                <div className="flex items-end justify-between gap-3 border-t border-border pt-3">
+                  <span className="flex flex-col font-semibold text-foreground">
+                    Total estimado
+                    <span className="text-xs font-normal tabular-nums text-muted-foreground">
+                      {totalQty} {totalQty === 1 ? "peça" : "peças"}
+                    </span>
+                  </span>
+                  <span className="whitespace-nowrap text-xl font-bold tabular-nums text-foreground">{money(totalPrice)}</span>
                 </div>
-                <div className="flex justify-between font-semibold border-t border-border pt-2">
-                  <span>Estimativa + frete</span>
-                  <span className="text-secondary">{money(totalPrice)}</span>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Valores de referência. Orçamento final confirmado pela equipe conforme técnica, arte e quantidade. Frete cotado à parte.
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Valor de referência, sem frete. Você recebe a prova digital gratuita e confirma tudo antes da produção.
                 </p>
               </aside>
             </div>
@@ -2013,47 +2490,59 @@ export function PersonalizeApp() {
         )}
       </div>
 
-      <div className="px-6 md:px-8 pb-6 flex flex-col sm:flex-row items-center justify-between gap-3">
-        {currentStepIndex > 0 ? (
-          <Button variant="outline" onClick={goBack} className="gap-2 w-full sm:w-auto">
-            <ChevronLeft className="h-4 w-4" />
-            Voltar
-          </Button>
-        ) : (
-          <div />
-        )}
+      {!submittedOrder && (
+        <div className="sticky bottom-0 z-10 flex items-center justify-between gap-3 border-t border-border bg-card/95 px-5 py-3 backdrop-blur supports-[backdrop-filter]:bg-card/85 md:static md:border-t-0 md:bg-card md:px-8 md:pb-6 md:pt-0">
+          {currentStepIndex > 0 ? (
+            <Button variant="outline" onClick={goBack} className="min-h-11 gap-1">
+              <ChevronLeft className="h-4 w-4" aria-hidden />
+              Voltar
+            </Button>
+          ) : (
+            <div />
+          )}
 
-        {step !== "contact" ? (
-          <Button
-            variant="cta"
-            onClick={goNext}
-            disabled={isSubmitting || !canProceedFromStep(step)}
-            className="gap-2 w-full sm:w-auto"
-          >
-            Proximo
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-        ) : (
-          <Button
-            variant={!hasOrderApi || sendViaWhatsApp ? "whatsapp" : "cta"}
-            onClick={handleSubmitOrder}
-            disabled={isSubmitting || !canProceedFromStep("contact")}
-            className="gap-2 w-full sm:w-auto"
-          >
-            <MessageCircle className="h-4 w-4" />
-            {isSubmitting
-              ? "Enviando..."
-              : !hasOrderApi
-                ? "Enviar pedido no WhatsApp"
-                : sendViaWhatsApp
-                  ? "Salvar e enviar no WhatsApp"
-                  : "Salvar pedido no backend"}
-          </Button>
-        )}
-      </div>
+          {step !== "contact" ? (
+            <Button
+              variant="cta"
+              onClick={goNext}
+              disabled={isSubmitting || !canProceedFromStep(step)}
+              className="min-h-11 gap-2 hover:scale-100"
+            >
+              {step === "details" && totalQty > 0 ? (
+                <>
+                  Continuar
+                  <span className="hidden sm:inline font-normal opacity-90 tabular-nums">· {totalQty} pç · {money(totalPrice)}</span>
+                </>
+              ) : step === "product" ? (
+                "Continuar"
+              ) : step === "customize" ? (
+                "Revisar e enviar"
+              ) : (
+                "Continuar"
+              )}
+              <ChevronRight className="h-4 w-4" aria-hidden />
+            </Button>
+          ) : (
+            <Button
+              variant="whatsapp"
+              onClick={() => void handleSubmitOrder()}
+              disabled={isSubmitting}
+              aria-disabled={!contactIsValid}
+              className="min-h-11 flex-1 gap-2 hover:scale-100 sm:flex-none"
+            >
+              <MessageCircle className="h-4 w-4" aria-hidden />
+              {isSubmitting ? (
+                "Enviando…"
+              ) : (
+                <>
+                  <span className="sm:hidden">Enviar no WhatsApp</span>
+                  <span className="hidden sm:inline">Enviar pedido pelo WhatsApp</span>
+                </>
+              )}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
-
-
-

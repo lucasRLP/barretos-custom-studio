@@ -65,7 +65,7 @@ export function Footer() {
 
           {/* Produtos */}
           <div>
-            <h3 className="font-semibold mb-4">Produtos</h3>
+            <h3 className="font-semibold mb-4 text-primary-foreground">Produtos</h3>
             <ul className="space-y-2">
               {footerLinks.produtos.map((link) => (
                 <li key={link.name}>
@@ -82,7 +82,7 @@ export function Footer() {
 
           {/* Técnicas */}
           <div>
-            <h3 className="font-semibold mb-4">Técnicas</h3>
+            <h3 className="font-semibold mb-4 text-primary-foreground">Técnicas</h3>
             <ul className="space-y-2">
               {footerLinks.tecnicas.map((link) => (
                 <li key={link.name}>
@@ -99,7 +99,7 @@ export function Footer() {
 
           {/* Empresa */}
           <div>
-            <h3 className="font-semibold mb-4">Empresa</h3>
+            <h3 className="font-semibold mb-4 text-primary-foreground">Empresa</h3>
             <ul className="space-y-2">
               {footerLinks.empresa.map((link) => (
                 <li key={link.name}>

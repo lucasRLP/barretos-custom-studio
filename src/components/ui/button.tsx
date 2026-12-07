@@ -20,7 +20,7 @@ const buttonVariants = cva(
         // Outline CTA
         ctaOutline: "border-2 border-secondary text-secondary hover:bg-secondary hover:text-secondary-foreground",
         // WhatsApp green
-        whatsapp: "bg-[#25D366] text-white hover:bg-[#22c55e] hover:scale-105",
+        whatsapp: "bg-[#0E7A3E] text-white hover:bg-[#0B6A35] hover:scale-105",
         // Hero variant for primary buttons on dark backgrounds
         hero: "bg-secondary text-secondary-foreground hover:scale-105 shadow-[0_8px_24px_-4px_hsl(201_67%_41%_/_0.35)] text-base px-8 py-4",
         // Hero outline for secondary buttons

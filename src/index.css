@@ -1,11 +1,11 @@
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&display=swap');
+﻿@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&display=swap');
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* BARRETOS CONFECÇÃO - Design System */
-/* Paleta profissional, moderna, criativa e tecnológica */
+/* BARRETOS CONFECÃ‡ÃƒO - Design System */
+/* Paleta profissional, moderna, criativa e tecnolÃ³gica */
 
 @layer base {
   :root {
@@ -24,13 +24,13 @@
     --primary-foreground: 32 60% 95%;
 
     /* Secondary: Azul acento */
-    --secondary: 201 67% 41%; /* #217BAE */
+    --secondary: 201 68% 37%; /* #1E6F9E (era #217BAE, 4,1:1 de contraste) */
     --secondary-foreground: 0 0% 100%;
 
     --muted: 32 30% 90%;
     --muted-foreground: 204 30% 40%;
 
-    --accent: 201 67% 41%;
+    --accent: 201 68% 37%;
     --accent-foreground: 0 0% 100%;
 
     --destructive: 355 65% 46%; /* #B1353C */
@@ -38,11 +38,11 @@
 
     --border: 204 20% 85%;
     --input: 204 20% 85%;
-    --ring: 201 67% 41%;
+    --ring: 201 68% 37%;
 
     --radius: 0.75rem;
 
-    /* Accent Colors (para chips, ícones, estados) */
+    /* Accent Colors (para chips, Ã­cones, estados) */
     --yellow: 47 93% 52%; /* #F7C211 */
     --green: 145 47% 40%; /* #379854 */
     --red: 355 65% 46%; /* #B1353C */
@@ -70,7 +70,7 @@
     --shadow-card: 0 4px 20px -4px hsl(204 81% 16% / 0.12);
     --shadow-cta: 0 8px 24px -4px hsl(201 67% 41% / 0.35);
 
-    /* Sidebar (se necessário) */
+    /* Sidebar (se necessÃ¡rio) */
     --sidebar-background: 0 0% 98%;
     --sidebar-foreground: 204 81% 16%;
     --sidebar-primary: 204 81% 16%;
@@ -137,6 +137,11 @@
 
   h1, h2, h3, h4, h5, h6 {
     @apply font-bold tracking-tight text-foreground;
+  }
+
+  ::selection {
+    background: hsl(201 68% 37% / 0.25);
+    color: hsl(var(--foreground));
   }
 }
 
